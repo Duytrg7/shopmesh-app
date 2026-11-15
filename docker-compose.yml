@@ -23,6 +23,22 @@ services:
       timeout: 3s
       retries: 5
 
+  # ---------- Redis: shopping carts (in-memory key-value store) ----------
+  redis:
+    image: redis:7-alpine
+    # --appendonly yes → also write every change to disk (AOF file in /data),
+    # so carts survive a container restart (pure RAM would lose them)
+    command: [ "redis-server", "--appendonly", "yes" ]
+    ports:
+      - "6379:6379" # host access for debugging; cart uses redis:6379 inside the network
+    volumes:
+      - redis_data:/data # named volume for the AOF file
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ] # healthy when Redis answers PONG
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   # ---------- product service (FastAPI) ----------
   product:
     build: ./services/product # build the image from services/product/Dockerfile
@@ -37,5 +53,22 @@ services:
       postgres:
         condition: service_healthy # start product only after Postgres is (healthy)
 
+  # ---------- cart service (FastAPI + Redis, calls product) ----------
+  cart:
+    build: ./services/cart # services/cart/Dockerfile
+    image: shopmesh/cart:0.1.0
+    environment:
+      # inside the network → call by SERVICE NAME, not localhost
+      REDIS_URL: redis://redis:6379/0
+      PRODUCT_URL: http://product:8001
+    ports:
+      - "8002:8002" # host room 8002 → cart container 8002 (for curl / frontend)
+    depends_on:
+      redis:
+        condition: service_healthy # wait until Redis answers PONG
+      product:
+        condition: service_started # product has no healthcheck yet → just wait until it starts
+
 volumes:
   pg_data: {} # declare the named volume used above
+  redis_data: {}
