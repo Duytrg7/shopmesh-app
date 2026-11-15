@@ -69,6 +69,22 @@ services:
       product:
         condition: service_started # product has no healthcheck yet → just wait until it starts
 
+  # ---------- order service (checkout: cart + shared Postgres) ----------
+  order:
+    build: ./services/order
+    image: shopmesh/order:0.1.0
+    environment:
+      # shared database with product (same Postgres, same db) – see design note
+      DATABASE_URL: postgresql://shopmesh:shopmesh_dev_pw@postgres:5432/shopmesh
+      CART_URL: http://cart:8002 # inside the network → service name
+    ports:
+      - "8003:8003"
+    depends_on:
+      postgres:
+        condition: service_healthy # needs the DB to store orders
+      cart:
+        condition: service_started # needs cart to read the basket
+
 volumes:
   pg_data: {} # declare the named volume used above
   redis_data: {}
