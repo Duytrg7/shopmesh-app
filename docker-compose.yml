@@ -85,6 +85,24 @@ services:
       cart:
         condition: service_started # needs cart to read the basket
 
+  # ---------- frontend (the only entry point for customers) ----------
+  frontend:
+    build: ./services/frontend
+    image: shopmesh/frontend:0.1.0
+    environment:
+      # BFF: frontend calls the other services INSIDE the network, by name
+      PRODUCT_URL: http://product:8001
+      CART_URL: http://cart:8002
+      ORDER_URL: http://order:8003
+    ports:
+      # Host room 8000 → container 8000. Apache must stay stopped
+      # (if Apache is needed again, use "8080:8000" instead)
+      - "8000:8000"
+    depends_on:
+      - product
+      - cart
+      - order
+
 volumes:
   pg_data: {} # declare the named volume used above
   redis_data: {}

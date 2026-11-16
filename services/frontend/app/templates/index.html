@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <title>ShopMesh</title>
+    <style>
+        /* Minimal styling – the point of the project is DevOps, not design */
+        body {
+            font-family: sans-serif;
+            max-width: 860px;
+            margin: 2rem auto;
+            color: #222;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 1.5rem;
+        }
+
+        th,
+        td {
+            padding: .5rem;
+            border-bottom: 1px solid #ddd;
+            text-align: left;
+        }
+
+        .msg {
+            background: #e6f4ea;
+            padding: .6rem;
+            border-radius: 6px;
+        }
+
+        .err {
+            background: #fdecea;
+            padding: .6rem;
+            border-radius: 6px;
+        }
+
+        .out {
+            color: #b00;
+        }
+
+        button {
+            cursor: pointer;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>ShopMesh</h1>
+    <p>Customer: <b>{{ user }}</b></p>
+
+    {# Banners: messages passed back by back_home() in main.py #}
+    {% if msg %}<p class="msg">{{ msg }}</p>{% endif %}
+    {% if err %}<p class="err">{{ err }}</p>{% endif %}
+
+    <h2>Products</h2>
+    <table>
+        <tr>
+            <th>Name</th>
+            <th>Price</th>
+            <th>Stock</th>
+            <th></th>
+        </tr>
+        {# Loop over the list from product service – one row per product #}
+        {% for p in products %}
+        <tr>
+            <td>{{ p.name }}</td>
+            <td>{{ "%.2f"|format(p.price) }}</td>
+            <td {% if p.stock==0 %}class="out" {% endif %}>{{ p.stock }}</td>
+            <td>
+                {# Each row is a small HTML form that POSTs to /cart/add #}
+                <form method="post" action="/cart/add">
+                    <input type="hidden" name="product_id" value="{{ p.id }}">
+                    <input type="number" name="quantity" value="1" min="1" style="width:4rem">
+                    <button>Add</button>
+                </form>
+            </td>
+        </tr>
+        {% endfor %}
+    </table>
+
+    <h2>Cart</h2>
+    {% if cart["items"] %}
+    <table>
+        <tr>
+            <th>Name</th>
+            <th>Qty</th>
+            <th>Subtotal</th>
+        </tr>
+        {% for line in cart["items"] %}
+        <tr>
+            <td>{{ line.name }}</td>
+            <td>{{ line.quantity }}</td>
+            <td>{{ "%.2f"|format(line.subtotal) }}</td>
+        </tr>
+        {% endfor %}
+        <tr>
+            <th colspan="2">Total</th>
+            <th>{{ "%.2f"|format(cart.total) }}</th>
+        </tr>
+    </table>
+    <form method="post" action="/checkout" style="display:inline"><button>Checkout</button></form>
+    <form method="post" action="/cart/clear" style="display:inline"><button>Empty cart</button></form>
+    {% else %}
+    <p>Your cart is empty.</p>
+    {% endif %}
+</body>
+
+</html>
