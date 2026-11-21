@@ -42,7 +42,7 @@ services:
   # ---------- product service (FastAPI) ----------
   product:
     build: ./services/product # build the image from services/product/Dockerfile
-    image: shopmesh/product:0.3.0 # tag given to the built image (semver: 0.2.0 = reads from DB)
+    image: shopmesh/product:0.3.1 # tag given to the built image (semver: 0.2.0 = reads from DB)
     environment:
       # host = "postgres" = the service name above (Compose DNS), NOT localhost:
       # inside a container, localhost means the container itself
@@ -56,7 +56,7 @@ services:
   # ---------- cart service (FastAPI + Redis, calls product) ----------
   cart:
     build: ./services/cart # services/cart/Dockerfile
-    image: shopmesh/cart:0.1.0
+    image: shopmesh/cart:0.1.1
     environment:
       # inside the network → call by SERVICE NAME, not localhost
       REDIS_URL: redis://redis:6379/0
@@ -72,7 +72,7 @@ services:
   # ---------- order service (checkout: cart + shared Postgres) ----------
   order:
     build: ./services/order
-    image: shopmesh/order:0.1.0
+    image: shopmesh/order:0.1.1
     environment:
       # shared database with product (same Postgres, same db) – see design note
       DATABASE_URL: postgresql://shopmesh:shopmesh_dev_pw@postgres:5432/shopmesh
@@ -88,7 +88,7 @@ services:
   # ---------- frontend (the only entry point for customers) ----------
   frontend:
     build: ./services/frontend
-    image: shopmesh/frontend:0.1.0
+    image: shopmesh/frontend:0.1.1
     environment:
       # BFF: frontend calls the other services INSIDE the network, by name
       PRODUCT_URL: http://product:8001
