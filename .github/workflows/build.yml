@@ -1,0 +1,48 @@
+# CI for ShopMesh images: build the 4 app images and push them to GitHub Container Registry.
+# Replaces the manual "docker compose build" + "minikube image load" from Day 10.
+name: build-images
+
+on:
+  push:
+    branches: [main]
+    paths:                                  # run only when something that affects an image changes
+      - "services/**"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:                        # adds a "Run workflow" button for manual runs
+
+permissions:                                # rights of the temporary GITHUB_TOKEN for this run
+  contents: read                            # read the repo (checkout)
+  packages: write                           # push images to ghcr.io
+
+jobs:
+  build:
+    runs-on: ubuntu-latest                  # fresh GitHub-hosted VM, deleted after the job
+    strategy:
+      fail-fast: false                      # one service failing does not cancel the others
+      matrix:
+        service: [product, cart, order, frontend]   # same job, 4 runs in parallel
+    steps:
+      - name: Checkout code                 # the VM starts empty → copy the repo into it
+        uses: actions/checkout@v6
+
+      - name: Short commit SHA as the image tag
+        id: vars
+        run: echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"   # first 7 chars, e.g. 1d7c010
+
+      - name: Set up Docker Buildx           # the builder used by build-push-action
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}   # temporary token, never stored anywhere
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: services/${{ matrix.service }}   # folder with that service's Dockerfile
+          push: true
+          # registry names must be lowercase → "duytrg7", not the account name "Duytrg7"
+          tags: ghcr.io/duytrg7/shopmesh-${{ matrix.service }}:${{ steps.vars.outputs.tag }}
