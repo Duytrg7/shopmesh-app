@@ -6,7 +6,7 @@ import os  # read environment variables (configuration comes from outside the co
 
 import psycopg                      # PostgreSQL driver: lets Python talk to Postgres
 from psycopg.rows import dict_row   # return each DB row as a dict {"id": 1, "name": ...}
-from fastapi import FastAPI, HTTPException  # web framework + way to return HTTP errors
+from fastapi import FastAPI, HTTPException, Request  # web framework, HTTP errors, incoming request
 from pydantic import BaseModel              # data model: validates types, converts to JSON
 
 # Connection string, e.g. postgresql://user:password@host:port/database
@@ -17,7 +17,27 @@ DATABASE_URL = os.environ["DATABASE_URL"]
 
 # The FastAPI app. title/version show up on the auto-generated /docs page.
 # 0.2.0 = MINOR bump (semver): new feature, data now comes from the database.
-app = FastAPI(title="product-service", version="0.3.0")
+app = FastAPI(title="product-service", version="0.4.0")
+
+# Canary settings (Day 20): the same code runs as v1 and v2, only the env vars differ.
+# APP_VERSION      → sent back in the X-Product-Version header, so we can count v1 vs v2 replies.
+# DISCOUNT_PERCENT → v2 sells 10% cheaper; 0 (default) = original prices, like v1.
+APP_VERSION = os.environ.get("APP_VERSION", "v1")
+DISCOUNT_PERCENT = float(os.environ.get("DISCOUNT_PERCENT", "0"))
+
+
+@app.middleware("http")
+async def add_version_header(request: Request, call_next):
+    """Runs around every request: let the endpoint answer, then add the version header."""
+    response = await call_next(request)
+    response.headers["X-Product-Version"] = APP_VERSION
+    return response
+
+
+def apply_discount(row: dict) -> dict:
+    """Replace the price with the discounted price, rounded to 2 decimals."""
+    row["price"] = round(float(row["price"]) * (1 - DISCOUNT_PERCENT / 100), 2)
+    return row
 
 
 class Product(BaseModel):
@@ -69,9 +89,10 @@ def list_products():
     """GET /products → every product, ordered by id."""
     # `with` opens the connection and closes it automatically at the end of the block
     with get_conn() as conn:
-        return conn.execute(
+        rows = conn.execute(
             "SELECT id, name, price, stock FROM products ORDER BY id"
-        ).fetchall()  # list of dicts → FastAPI turns it into a JSON array
+        ).fetchall()  # list of dicts
+    return [apply_discount(r) for r in rows]  # FastAPI turns the list into a JSON array
 
 
 @app.get("/products/{product_id}", response_model=Product)
@@ -89,4 +110,4 @@ def get_product(product_id: int):
         ).fetchone()        # first matching row, or None if there is no match
     if row is None:
         raise HTTPException(status_code=404, detail="Product not found")
-    return row
+    return apply_discount(row)
