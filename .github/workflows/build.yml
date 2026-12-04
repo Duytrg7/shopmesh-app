@@ -58,3 +58,38 @@ jobs:
           tags: |
             ghcr.io/duytrg7/shopmesh-${{ matrix.service }}:${{ steps.vars.outputs.tag }}
             ${{ steps.ecr.outputs.registry }}/shopmesh/${{ matrix.service }}:${{ steps.vars.outputs.tag }}
+
+  # ── Close the CI → CD bridge (Day 22) ─────────────────────────────────────────
+  # After ALL 4 images are pushed, write the new tag into shopmesh-gitops (dev only).
+  # ArgoCD then deploys it. staging/prod are promoted later by pull request.
+  bump-dev:
+    needs: build                       # waits for every matrix job; skipped if any build failed
+    runs-on: ubuntu-latest
+    concurrency:
+      group: gitops-bump               # two pushes close together → bumps run one after another
+      cancel-in-progress: false
+    steps:
+      - name: Checkout shopmesh-gitops with the deploy key
+        uses: actions/checkout@v6
+        with:
+          repository: Duytrg7/shopmesh-gitops
+          ssh-key: ${{ secrets.GITOPS_DEPLOY_KEY }}   # private half of the deploy key (write access to gitops only)
+          path: gitops
+
+      - name: Set image.tag in envs/dev/<app>.yaml and push
+        working-directory: gitops
+        run: |
+          TAG="${GITHUB_SHA::7}"                            # same tag as the images built above
+          for app in product cart order frontend; do
+            f="envs/dev/$app.yaml"
+            # replace only the quoted value of the "  tag:" line, keep the comment after it
+            sed -i -E "s/^(  tag: )\"[^\"]*\"/\1\"$TAG\"/" "$f"
+            grep -q "tag: \"$TAG\"" "$f" || { echo "::error::no image.tag line in $f"; exit 1; }
+          done
+          git config user.name  "shopmesh-ci[bot]"
+          git config user.email "shopmesh-ci@users.noreply.github.com"
+          git add envs/dev
+          if git diff --cached --quiet; then echo "Tags already at $TAG – nothing to do"; exit 0; fi
+          git commit -m "chore(dev): bump images to $TAG" -m "Source: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}"
+          git pull --rebase                                 # in case someone pushed to gitops meanwhile
+          git push
