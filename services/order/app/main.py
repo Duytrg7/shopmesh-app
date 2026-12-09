@@ -22,6 +22,30 @@ log = logging.getLogger("uvicorn.error")
 
 app = FastAPI(title="order-service", version="0.1.0")
 
+# --- Trace header propagation (Day 26) ---
+# Envoy creates the spans, but only the app knows which outgoing call belongs to which incoming request.
+# Copy these headers from the incoming request to every outgoing call, so Jaeger joins all spans into one trace.
+import contextvars
+from fastapi import Request as _TraceRequest
+
+TRACE_HEADERS = ("x-request-id", "traceparent", "tracestate", "x-b3-traceid", "x-b3-spanid",
+                 "x-b3-parentspanid", "x-b3-sampled", "x-b3-flags", "b3")
+_incoming_trace = contextvars.ContextVar("incoming_trace_headers", default={})  # one value per request
+
+
+@app.middleware("http")
+async def keep_trace_headers(request: _TraceRequest, call_next):
+    """Remember the trace headers of the request being handled (runs before the endpoint)."""
+    _incoming_trace.set({k: v for k, v in request.headers.items() if k in TRACE_HEADERS})
+    return await call_next(request)
+
+
+def trace_headers() -> dict:
+    """Trace headers to attach to an outgoing call made while handling the current request."""
+    return dict(_incoming_trace.get())
+# --- end trace header propagation ---
+
+
 
 # ---------- Data models ----------
 
@@ -54,7 +78,7 @@ def fetch_cart(user_id: str) -> list[dict]:
     because product is down) → 502 Bad Gateway.
     """
     try:
-        resp = httpx.get(f"{CART_URL}/cart/{user_id}", timeout=5.0)
+        resp = httpx.get(f"{CART_URL}/cart/{user_id}", headers=trace_headers(), timeout=5.0)
     except httpx.RequestError:
         raise HTTPException(status_code=503, detail="cart service unavailable")
     if resp.status_code != 200:
@@ -66,7 +90,7 @@ def clear_cart(user_id: str) -> None:
     """Best effort: the order is already saved, so a failure here must NOT fail
     the checkout. We only log a warning (the user can empty the cart later)."""
     try:
-        httpx.delete(f"{CART_URL}/cart/{user_id}", timeout=5.0)
+        httpx.delete(f"{CART_URL}/cart/{user_id}", headers=trace_headers(), timeout=5.0)
     except httpx.RequestError:
         log.warning("order placed but could not clear cart of %s", user_id)
 

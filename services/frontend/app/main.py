@@ -19,6 +19,30 @@ ORDER_URL = os.environ["ORDER_URL"]       # http://order:8003
 USER_ID = "duy"   # demo shop: no login, one fixed customer
 
 app = FastAPI(title="frontend", version="0.1.0")
+
+# --- Trace header propagation (Day 26) ---
+# Envoy creates the spans, but only the app knows which outgoing call belongs to which incoming request.
+# Copy these headers from the incoming request to every outgoing call, so Jaeger joins all spans into one trace.
+import contextvars
+from fastapi import Request as _TraceRequest
+
+TRACE_HEADERS = ("x-request-id", "traceparent", "tracestate", "x-b3-traceid", "x-b3-spanid",
+                 "x-b3-parentspanid", "x-b3-sampled", "x-b3-flags", "b3")
+_incoming_trace = contextvars.ContextVar("incoming_trace_headers", default={})  # one value per request
+
+
+@app.middleware("http")
+async def keep_trace_headers(request: _TraceRequest, call_next):
+    """Remember the trace headers of the request being handled (runs before the endpoint)."""
+    _incoming_trace.set({k: v for k, v in request.headers.items() if k in TRACE_HEADERS})
+    return await call_next(request)
+
+
+def trace_headers() -> dict:
+    """Trace headers to attach to an outgoing call made while handling the current request."""
+    return dict(_incoming_trace.get())
+# --- end trace header propagation ---
+
 # Jinja2 reads HTML files from this folder and fills in {{ variables }}
 templates = Jinja2Templates(directory="app/templates")
 
@@ -27,6 +51,7 @@ def call(method: str, url: str, **kwargs):
     """Call another service. Returns the httpx Response, or None if unreachable
     (so a dead service shows an error banner instead of crashing the page)."""
     try:
+        kwargs["headers"] = {**trace_headers(), **kwargs.get("headers", {})}  # Day 26: keep the trace
         return httpx.request(method, url, timeout=5.0, **kwargs)
     except httpx.RequestError:
         return None

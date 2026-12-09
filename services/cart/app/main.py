@@ -18,6 +18,30 @@ r = redis.Redis.from_url(REDIS_URL, decode_responses=True)
 
 app = FastAPI(title="cart-service", version="0.1.0")
 
+# --- Trace header propagation (Day 26) ---
+# Envoy creates the spans, but only the app knows which outgoing call belongs to which incoming request.
+# Copy these headers from the incoming request to every outgoing call, so Jaeger joins all spans into one trace.
+import contextvars
+from fastapi import Request as _TraceRequest
+
+TRACE_HEADERS = ("x-request-id", "traceparent", "tracestate", "x-b3-traceid", "x-b3-spanid",
+                 "x-b3-parentspanid", "x-b3-sampled", "x-b3-flags", "b3")
+_incoming_trace = contextvars.ContextVar("incoming_trace_headers", default={})  # one value per request
+
+
+@app.middleware("http")
+async def keep_trace_headers(request: _TraceRequest, call_next):
+    """Remember the trace headers of the request being handled (runs before the endpoint)."""
+    _incoming_trace.set({k: v for k, v in request.headers.items() if k in TRACE_HEADERS})
+    return await call_next(request)
+
+
+def trace_headers() -> dict:
+    """Trace headers to attach to an outgoing call made while handling the current request."""
+    return dict(_incoming_trace.get())
+# --- end trace header propagation ---
+
+
 
 # ---------- Data models (the API "contract") ----------
 
@@ -60,7 +84,7 @@ def fetch_product(product_id: int) -> dict:
     """
     try:
         # timeout=3 → never wait forever for another service
-        resp = httpx.get(f"{PRODUCT_URL}/products/{product_id}", timeout=3.0)
+        resp = httpx.get(f"{PRODUCT_URL}/products/{product_id}", headers=trace_headers(), timeout=3.0)
     except httpx.RequestError:
         # connection refused / DNS failure / timeout
         raise HTTPException(status_code=503, detail="product service unavailable")
